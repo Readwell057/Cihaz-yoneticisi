@@ -1,0 +1,556 @@
+window.FilesView = (() => {
+  'use strict';
+
+  const SHARED = new Set(['title', 'btnBack', 'btnRefresh', 'dialog', 'editor', 'editorTitle', 'editorText',
+    'btnEditorSave', 'btnEditorClose', 'progress', 'progressText', 'btnCancelOp']);
+  const $ = (id) => document.getElementById(SHARED.has(id) ? id : 'f-' + id);
+  const { el, button, toast, errorText, collator, formatSize, dialog, confirmBox, promptBox } = window.UI;
+  const cap = window.Capacitor;
+  const fm = cap && cap.Plugins && cap.Plugins.FileManager;
+
+  const ICONS = { folder: '📁', image: '🖼️', video: '🎬', audio: '🎵', document: '📄', archive: '🗜️', apk: '📦', other: '📎' };
+  const CATEGORIES = [['image', 'Resimler'], ['video', 'Videolar'], ['audio', 'Müzik'],
+    ['document', 'Belgeler'], ['archive', 'Arşivler'], ['apk', 'APK']];
+  const TEXT_EXT = /\.(txt|md|json|xml|csv|log|ini|conf|cfg|yml|yaml|js|css|html|htm|java|kt|py|sh|gradle|properties|srt)$/i;
+
+  const store = {
+    get(key, fallback) {
+      try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; }
+    },
+    set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* kota dolu */ } }
+  };
+
+  const state = {
+    roots: [], downloads: '',
+    view: null,            // {type:'folder', path} | {type:'category', kind, title} | {type:'trash'}
+    items: [], results: null, truncated: false,
+    selected: new Set(),
+    clipboard: null,       // {paths, move}
+    sort: store.get('dy.sort', 'name-asc'),
+    hidden: store.get('dy.hidden', false),
+    grid: store.get('dy.grid', false),
+    favorites: store.get('dy.favorites', []),
+    busy: false
+  };
+  let loadToken = 0;
+  let searchTimer;
+
+  const baseName = (path) => path.slice(path.lastIndexOf('/') + 1);
+  const formatDate = (ms) => ms > 0
+    ? new Date(ms).toLocaleString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : '-';
+  let active = true;
+
+  /* Değişiklik yapan işlemler: ilerleme penceresi, hata bildirimi, yenileme */
+  async function operate(action, success) {
+    if (state.busy) return;
+    state.busy = true;
+    $('progressText').textContent = 'İşlem sürüyor…';
+    const timer = setTimeout(() => { $('progress').hidden = false; }, 250);
+    try {
+      await action();
+      if (success) toast(success);
+    } catch (e) {
+      toast(errorText(e));
+    } finally {
+      clearTimeout(timer);
+      $('progress').hidden = true;
+      state.busy = false;
+      state.selected.clear();
+      await reload();
+      loadRoots();
+    }
+  }
+
+  /* ---------- Konumlar ---------- */
+
+  async function loadRoots() {
+    try {
+      const result = await fm.getRoots();
+      state.roots = result.roots;
+      state.downloads = result.downloads;
+      renderHome();
+    } catch (e) { toast(errorText(e)); }
+  }
+
+  function place(title, subtitle, view, extra) {
+    const node = el('button', { type: 'button', className: 'place', onclick: () => go(view) },
+      el('b', { textContent: title }), extra, subtitle && el('small', { textContent: subtitle }));
+    node.classList.toggle('active', JSON.stringify(view) === JSON.stringify(state.view));
+    return node;
+  }
+
+  function renderHome() {
+    const home = $('home');
+    const nodes = [el('h2', { textContent: 'Depolama' })];
+    state.roots.forEach((root) => {
+      const used = root.total - root.free;
+      const fill = el('i');
+      fill.style.width = (root.total ? (used / root.total) * 100 : 0) + '%';
+      nodes.push(place(root.name, `${formatSize(used)} dolu / ${formatSize(root.total)} · ${formatSize(root.free)} boş`,
+        { type: 'folder', path: root.path }, el('div', { className: 'meter' }, fill)));
+    });
+    if (state.downloads) {
+      nodes.push(place('⬇ İndirilenler', '', { type: 'folder', path: state.downloads }),
+        place('📦 APK yedekleri', '', { type: 'folder', path: state.downloads + '/AppManager_Backups' }));
+    }
+
+    nodes.push(el('h2', { textContent: 'Kategoriler' }), el('div', { className: 'cats' },
+      ...CATEGORIES.map(([kind, title]) => el('button', {
+        type: 'button', className: 'place', onclick: () => go({ type: 'category', kind, title })
+      }, el('span', { textContent: ICONS[kind] }), title))));
+
+    if (state.favorites.length) {
+      nodes.push(el('h2', { textContent: 'Sık kullanılanlar' }));
+      state.favorites.forEach((path) => nodes.push(place('★ ' + baseName(path), path, { type: 'folder', path })));
+    }
+    nodes.push(el('h2', { textContent: 'Diğer' }), place('🗑 Çöp kutusu', 'Silinenleri geri yükleyin', { type: 'trash' }));
+    home.replaceChildren(...nodes);
+  }
+
+  /* ---------- Gezinme ---------- */
+
+  async function go(view) {
+    state.view = view;
+    state.selected.clear();
+    state.results = null;
+    state.items = [];
+    clearTimeout(searchTimer);
+    $('search').value = '';
+    $('list').replaceChildren();
+    $('main').classList.add('browsing');
+    renderHome();
+    await reload();
+    $('list').scrollTop = 0;
+  }
+
+  function goHome() {
+    loadToken++;
+    state.view = null;
+    state.items = [];
+    state.results = null;
+    state.selected.clear();
+    $('main').classList.remove('browsing');
+    renderHome();
+    render();
+  }
+
+  const rootFor = (path) => state.roots.find((r) => path === r.path || path.startsWith(r.path + '/'));
+
+  function goUp() {
+    if (state.selected.size) { state.selected.clear(); render(); return true; }
+    const view = state.view;
+    if (!view) return false;
+    if (view.type === 'folder') {
+      const root = rootFor(view.path);
+      if (root && view.path !== root.path) {
+        go({ type: 'folder', path: view.path.slice(0, view.path.lastIndexOf('/')) });
+        return true;
+      }
+    }
+    goHome();
+    return true;
+  }
+
+  async function reload() {
+    const view = state.view;
+    if (!view) { render(); return; }
+    const token = ++loadToken;
+    setStatus('Yükleniyor…');
+    try {
+      let result;
+      if (view.type === 'folder') result = await fm.list({ path: view.path });
+      else if (view.type === 'category') result = await fm.category({ type: view.kind });
+      else result = await fm.listTrash();
+      if (token !== loadToken) return;
+      state.items = result.items;
+      state.truncated = result.truncated;
+      const query = $('search').value.trim();
+      if (query && view.type === 'folder') { await runSearch(query); return; }
+      pruneSelection();
+      render();
+    } catch (e) {
+      if (token !== loadToken) return;
+      state.items = [];
+      render();
+      setStatus(errorText(e));
+    }
+  }
+
+  function pruneSelection() {
+    const paths = new Set((state.results || state.items).map((i) => i.path));
+    state.selected.forEach((p) => { if (!paths.has(p)) state.selected.delete(p); });
+  }
+
+  async function runSearch(query) {
+    const token = ++loadToken;
+    setStatus('Aranıyor…');
+    try {
+      const result = await fm.search({ path: state.view.path, query });
+      if (token !== loadToken) return;
+      state.results = result.items;
+      state.truncated = result.truncated;
+      pruneSelection();
+      render();
+    } catch (e) { if (token === loadToken) toast(errorText(e)); }
+  }
+
+  function onSearch() {
+    clearTimeout(searchTimer);
+    const query = $('search').value.trim();
+    if (state.view.type !== 'folder') { render(); return; }
+    if (!query) { state.results = null; reload(); return; }
+    searchTimer = setTimeout(() => runSearch(query), 350);
+  }
+
+  /* ---------- Liste ---------- */
+
+  function setStatus(text) {
+    $('status').textContent = text;
+    $('status').hidden = !text;
+  }
+
+  function visibleItems() {
+    if (!state.view) return [];
+    const [key, direction] = state.sort.split('-');
+    const sign = direction === 'asc' ? 1 : -1;
+    let items = state.results || state.items;
+    if (state.view.type === 'folder' && !state.results && !state.hidden) items = items.filter((i) => !i.name.startsWith('.'));
+    if (state.view.type !== 'folder') {
+      const q = $('search').value.trim().toLocaleLowerCase('tr');
+      if (q) items = items.filter((i) => i.name.toLocaleLowerCase('tr').includes(q));
+    }
+    return [...items].sort((a, b) => (b.dir - a.dir)
+      || (key === 'name' ? collator.compare(a.name, b.name) : a[key] - b[key]) * sign
+      || collator.compare(a.name, b.name));
+  }
+
+  const thumbQueue = new IntersectionObserver((entries) => {
+    entries.forEach(async (entry) => {
+      if (!entry.isIntersecting) return;
+      const box = entry.target;
+      thumbQueue.unobserve(box);
+      try {
+        const { thumb } = await fm.thumbnail({ path: box.dataset.thumb });
+        const img = el('img', { alt: '' });
+        img.onload = () => box.replaceChildren(img);
+        img.src = cap.convertFileSrc(thumb);
+      } catch { /* simge olarak kalır */ }
+    });
+  }, { rootMargin: '100px' });
+
+  function renderRow(item) {
+    const selected = state.selected.has(item.path);
+    const icon = el('div', { className: 'icon', textContent: selected ? '✓' : ICONS[item.kind] || ICONS.other });
+    if (!selected && ['image', 'video', 'apk'].includes(item.kind)) {
+      icon.dataset.thumb = item.path;
+      thumbQueue.observe(icon);
+    }
+    let detail = item.dir
+      ? (item.children < 0 ? 'Erişilemiyor' : `${item.children} öğe`)
+      : formatSize(item.size);
+    detail += ' · ' + formatDate(item.modified);
+    const where = item.origin || (state.results || state.view.type === 'category' ? item.path : '');
+    const row = el('li', { className: 'row' + (selected ? ' selected' : ''), tabIndex: 0 }, icon,
+      el('div', { className: 'info' },
+        el('b', { textContent: item.name }),
+        el('small', { textContent: detail }),
+        where && el('small', { textContent: where })));
+    row.dataset.path = item.path;
+    return row;
+  }
+
+  function renderCrumbs() {
+    const view = state.view;
+    const crumbs = $('crumbs');
+    if (!view) { crumbs.replaceChildren(); return; }
+    if (view.type !== 'folder') {
+      crumbs.replaceChildren(button(view.type === 'trash' ? 'Çöp kutusu' : view.title, () => {}, ''));
+      return;
+    }
+    const root = rootFor(view.path);
+    let path = root ? root.path : '';
+    const nodes = root ? [button(root.name, () => go({ type: 'folder', path: root.path }), '')] : [];
+    view.path.slice(path.length).split('/').filter(Boolean).forEach((part) => {
+      path += '/' + part;
+      const target = path;
+      nodes.push(button('› ' + part, () => go({ type: 'folder', path: target }), ''));
+    });
+    crumbs.replaceChildren(...nodes);
+    crumbs.scrollLeft = crumbs.scrollWidth;
+  }
+
+  function updateHeader() {
+    if (!active) return;
+    const view = state.view;
+    const root = view && view.type === 'folder' ? rootFor(view.path) : null;
+    $('title').textContent = !view ? 'Dosyalar'
+      : view.type === 'folder' ? (root && root.path === view.path ? root.name : baseName(view.path))
+        : view.type === 'trash' ? 'Çöp kutusu' : view.title;
+    $('btnBack').hidden = !view;
+  }
+
+  function render() {
+    const view = state.view;
+    const isFolder = !!view && view.type === 'folder';
+    const items = visibleItems();
+    const list = $('list');
+    const scroll = list.scrollTop;
+    thumbQueue.disconnect();
+    list.classList.toggle('grid', state.grid);
+    list.replaceChildren(...items.map(renderRow));
+    list.scrollTop = scroll;
+
+    updateHeader();
+    $('tools').hidden = !view;
+    $('btnNew').hidden = !isFolder;
+    $('btnHidden').hidden = !isFolder;
+    $('btnHidden').setAttribute('aria-pressed', String(state.hidden));
+    $('btnView').textContent = state.grid ? 'Liste' : 'Izgara';
+    $('search').placeholder = isFolder ? 'Bu klasörde ve altında ara' : 'Listede ara';
+    renderCrumbs();
+
+    if (!view) setStatus('Listeden bir konum seçin.');
+    else if (!items.length) setStatus($('search').value ? 'Eşleşen öğe yok.' : view.type === 'trash' ? 'Çöp kutusu boş.' : 'Burada dosya yok.');
+    else setStatus(state.truncated ? `İlk ${items.length} sonuç gösteriliyor.` : '');
+    renderBars();
+  }
+
+  function renderBars() {
+    const count = state.selected.size;
+    const view = state.view;
+    $('pasteBar').hidden = !state.clipboard || count > 0 || !view || view.type !== 'folder';
+    if (state.clipboard) {
+      $('pasteText').textContent = `${state.clipboard.paths.length} öğe ${state.clipboard.move ? 'taşınacak' : 'kopyalanacak'}`;
+    }
+    const bar = $('selectionBar');
+    bar.hidden = count === 0;
+    if (!count) return;
+    const paths = [...state.selected];
+    const items = (state.results || state.items).filter((i) => state.selected.has(i.path));
+    const one = count === 1 ? items[0] : null;
+    const nodes = [el('span', { textContent: `${count} seçili` }),
+      button('Tümü', () => { visibleItems().forEach((i) => state.selected.add(i.path)); render(); })];
+
+    if (view.type === 'trash') {
+      nodes.push(button('Geri yükle', () => operate(() => fm.restore({ paths }), 'Geri yüklendi')),
+        button('Kalıcı sil', async () => {
+          if (await confirmBox(`${count} öğe kalıcı olarak silinecek. Bu işlem geri alınamaz.`, 'Kalıcı sil', 'danger')) {
+            operate(() => fm.deleteForever({ paths }), 'Silindi');
+          }
+        }, 'btn small danger'));
+    } else {
+      const clip = (move) => {
+        state.clipboard = { paths, move };
+        state.selected.clear();
+        render();
+        toast('Hedef klasöre gidip "Buraya yapıştır"a dokunun');
+      };
+      nodes.push(button('Kopyala', () => clip(false)), button('Taşı', () => clip(true)),
+        button('Sil', async () => {
+          if (await confirmBox(`${count} öğe çöp kutusuna taşınsın mı?`, 'Çöpe taşı', 'danger')) {
+            operate(() => fm.trash({ paths }), 'Çöp kutusuna taşındı');
+          }
+        }, 'btn small danger'));
+      if (!items.some((i) => i.dir)) nodes.push(button('Paylaş', () => fm.share({ paths }).catch((e) => toast(errorText(e)))));
+      nodes.push(button('ZIP', async () => {
+        const name = await promptBox('Arşiv adı', (one ? one.name.replace(/\.[^.]+$/, '') : 'Arsiv') + '.zip', 'Sıkıştır');
+        if (name) operate(() => fm.zip({ paths, name }), 'Arşiv oluşturuldu');
+      }));
+      if (one) {
+        nodes.push(button('Ad değiştir', async () => {
+          const name = await promptBox('Yeni ad', one.name, 'Kaydet');
+          if (name && name !== one.name) operate(() => fm.rename({ path: one.path, name }));
+        }), button('Bilgi', () => showDetails(one)));
+        if (one.dir) {
+          const fav = state.favorites.includes(one.path);
+          nodes.push(button(fav ? '★ Çıkar' : '☆ Favori', () => {
+            state.favorites = fav ? state.favorites.filter((p) => p !== one.path) : [...state.favorites, one.path];
+            store.set('dy.favorites', state.favorites);
+            state.selected.clear();
+            renderHome();
+            render();
+          }));
+        } else {
+          nodes.push(button('Birlikte aç', () => openExternal(one.path)));
+        }
+      }
+    }
+    nodes.push(button('Vazgeç', () => { state.selected.clear(); render(); }));
+    bar.replaceChildren(...nodes);
+  }
+
+  async function showDetails(item) {
+    try {
+      const d = await fm.details({ path: item.path });
+      await dialog([d.name, '', 'Konum: ' + d.path, 'Boyut: ' + formatSize(d.totalSize),
+        d.dir ? `İçerik: ${d.files} dosya, ${d.folders} klasör` : '', 'Değiştirilme: ' + formatDate(d.modified)]
+        .filter((line, i) => line || i === 1).join('\n'), [['Kapat', null, 'primary']]);
+    } catch (e) { toast(errorText(e)); }
+  }
+
+  /* ---------- Açma ve metin düzenleyici ---------- */
+
+  const openExternal = (path) => fm.open({ path }).catch((e) => toast(errorText(e)));
+
+  let editing = null;
+  async function openEditor(item) {
+    try {
+      const { text } = await fm.readText({ path: item.path });
+      $('editorTitle').textContent = item.name;
+      $('editorText').value = text;
+      // textarea satır sonlarını \n yapar; kaydederken özgün biçim korunur
+      editing = { path: item.path, original: $('editorText').value, crlf: text.includes('\r\n') };
+      $('editor').hidden = false;
+    } catch (e) {
+      toast(errorText(e));
+    }
+  }
+  async function saveEditor() {
+    const value = $('editorText').value;
+    try {
+      await fm.writeText({ path: editing.path, text: editing.crlf ? value.replace(/\n/g, '\r\n') : value });
+      editing.original = value;
+      toast('Kaydedildi');
+      reload();
+    } catch (e) { toast(errorText(e)); }
+  }
+  async function closeEditor() {
+    if ($('editorText').value !== editing.original
+      && !(await confirmBox('Kaydedilmemiş değişiklikler silinsin mi?', 'Sil ve kapat', 'danger'))) return;
+    $('editor').hidden = true;
+    editing = null;
+  }
+
+  async function activate(item) {
+    if (state.selected.size) { toggle(item.path); return; }
+    if (state.view.type === 'trash') { toggle(item.path); return; }
+    if (item.dir) { go({ type: 'folder', path: item.path }); return; }
+    if (/\.zip$/i.test(item.name)) {
+      const choice = await dialog(item.name, [['Vazgeç', null], ['Birlikte aç', 'open'], ['Buraya çıkar', 'unzip', 'primary']]);
+      if (choice === 'open') openExternal(item.path);
+      if (choice === 'unzip') operate(() => fm.unzip({ path: item.path }), 'Arşiv çıkarıldı');
+    } else if (TEXT_EXT.test(item.name)) {
+      openEditor(item);
+    } else {
+      openExternal(item.path);
+    }
+  }
+
+  function toggle(path) {
+    if (!state.selected.delete(path)) state.selected.add(path);
+    render();
+  }
+
+  function setupGestures() {
+    const list = $('list');
+    let timer, x = 0, y = 0, long = false;
+    const cancel = () => clearTimeout(timer);
+    list.addEventListener('pointerdown', (e) => {
+      const row = e.target.closest('.row');
+      long = false;
+      cancel();
+      if (!row || e.button !== 0) return;
+      x = e.clientX; y = e.clientY;
+      timer = setTimeout(() => {
+        long = true;
+        if (navigator.vibrate) navigator.vibrate(20);
+        toggle(row.dataset.path);
+      }, 450);
+    });
+    list.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => list.addEventListener(t, cancel));
+    list.addEventListener('scroll', cancel, { passive: true });
+    list.addEventListener('contextmenu', (e) => e.preventDefault());
+    const use = (e) => {
+      const row = e.target.closest('.row');
+      if (!row) return;
+      const item = (state.results || state.items).find((i) => i.path === row.dataset.path);
+      if (item) activate(item);
+    };
+    list.addEventListener('click', (e) => { if (long) { long = false; return; } use(e); });
+    list.addEventListener('keydown', (e) => { if (e.key === 'Enter') use(e); });
+  }
+
+  /* ---------- Başlangıç ve dış arayüz ---------- */
+
+  function back() {
+    if (!$('progress').hidden) return true;
+    if (!$('editor').hidden) { closeEditor(); return true; }
+    return goUp();
+  }
+
+  let ready = false;
+  async function checkAccess() {
+    const { granted } = await fm.hasAccess();
+    $('permission').hidden = granted;
+    $('main').hidden = !granted;
+    if (!granted) { ready = false; return false; }
+    if (!ready) {
+      ready = true;
+      await loadRoots();
+      render();
+    } else if (!state.busy) {
+      loadRoots();
+      if (state.view) reload();
+    }
+    return true;
+  }
+
+  const refresh = () => (fm ? checkAccess() : Promise.resolve()).catch((e) => toast(errorText(e)));
+
+  function setActive(on) {
+    active = on;
+    if (on) updateHeader();
+  }
+
+  async function openBackups() {
+    try {
+      if (await checkAccess()) await go({ type: 'folder', path: state.downloads + '/AppManager_Backups' });
+    } catch (e) { toast(errorText(e)); }
+  }
+
+  function init() {
+    $('tools').hidden = true;
+    if (!fm) {
+      setStatus('Dosyalar yalnızca Android uygulaması içinde okunabilir.');
+      return;
+    }
+
+    $('sort').value = state.sort;
+    $('sort').onchange = () => { state.sort = $('sort').value; store.set('dy.sort', state.sort); render(); };
+    $('btnHidden').onclick = () => { state.hidden = !state.hidden; store.set('dy.hidden', state.hidden); render(); };
+    $('btnView').onclick = () => { state.grid = !state.grid; store.set('dy.grid', state.grid); render(); };
+    $('search').oninput = onSearch;
+    $('btnGrant').onclick = async () => {
+      try { await fm.requestAccess(); await checkAccess(); } catch (e) { toast(errorText(e)); }
+    };
+    $('btnNew').onclick = async () => {
+      const path = state.view.path;
+      const type = await dialog('Ne oluşturulsun?', [['Vazgeç', null], ['Metin dosyası', 'file'], ['Klasör', 'folder', 'primary']]);
+      if (!type) return;
+      const name = await promptBox('Ad', type === 'folder' ? 'Yeni klasör' : 'Yeni dosya.txt', 'Oluştur');
+      if (name) operate(() => fm.create({ path, name, folder: type === 'folder' }), 'Oluşturuldu');
+    };
+    $('btnPaste').onclick = () => {
+      const { paths, move } = state.clipboard;
+      const dest = state.view.path;
+      operate(async () => {
+        await fm.transfer({ paths, dest, move });
+        state.clipboard = null;
+      }, move ? 'Taşındı' : 'Kopyalandı');
+    };
+    $('btnPasteCancel').onclick = () => { state.clipboard = null; renderBars(); };
+    $('btnCancelOp').onclick = () => { $('progressText').textContent = 'İptal ediliyor…'; fm.cancel(); };
+    $('btnEditorSave').onclick = saveEditor;
+    $('btnEditorClose').onclick = closeEditor;
+    setupGestures();
+
+    if (fm.addListener) {
+      fm.addListener('progress', (p) => { $('progressText').textContent = `${p.count}. dosya işleniyor:\n${p.name}`; });
+    }
+    refresh();
+  }
+
+  return { init, back, refresh, setActive, goUp, openBackups };
+})();

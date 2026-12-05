@@ -1,0 +1,20 @@
+# Cihaz Yöneticisi (Android, Capacitor 8)
+
+Dosya yöneticisi ve uygulama yöneticisi tek uygulamada. Telefonda alt sekmeler, tablette sol ray.
+
+## Dosyalar
+Depolama durumu, kategoriler, arama, kopyala/taşı/sil, ZIP, çöp kutusu, metin düzenleyici, sık kullanılanlar.
+
+## Uygulamalar
+Listeleme, filtre, sıralama, toplu kaldırma, izin denetleyici, APK yedekleme ve paylaşma.
+Yedeklemeden sonra "Dosyalarda göster" ile yedek klasörüne geçilir.
+
+## APK alma
+1. ZIP dosyasını deponun ana dizinine yükleyin (depoda `.github/workflows/build-apk.yml` bulunmalı).
+2. **Actions** sekmesinde işin bitmesini bekleyin.
+3. **Artifacts** bölümünden APK'yı indirin.
+
+## Notlar
+- Dosyalar sekmesi için Android 11+ cihazlarda "Tüm dosyalara erişim" izni gerekir.
+- Gösterilen uygulama boyutu APK boyutudur. Parçalı uygulamalar `.apks` olarak yedeklenir.
+- `QUERY_ALL_PACKAGES` ve `MANAGE_EXTERNAL_STORAGE` Google Play'de özel onaya tabidir.

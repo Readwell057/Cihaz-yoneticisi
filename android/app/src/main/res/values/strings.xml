@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cihaz Yöneticisi</string>
+    <string name="title_activity_main">Cihaz Yöneticisi</string>
+    <string name="package_name">com.cihazyoneticisi.app</string>
+    <string name="custom_url_scheme">com.cihazyoneticisi.app</string>
+</resources>

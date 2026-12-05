@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>Cihaz Yöneticisi</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <button id="btnBack" class="icon-btn" type="button" aria-label="Geri" hidden>←</button>
+      <h1 id="title">Dosyalar</h1>
+      <button id="btnSelect" class="btn small" type="button" aria-pressed="false" aria-label="Çoklu seçim" hidden>Seç</button>
+      <button id="btnRefresh" class="icon-btn" type="button" aria-label="Yenile">⟳</button>
+      <button id="btnTheme" class="icon-btn" type="button" aria-label="Temayı değiştir">☀</button>
+    </header>
+    <div id="shell">
+      <section id="files" class="view">
+      <section id="f-permission" class="permission" hidden>
+      <p>Dosyalarınızı gösterebilmek için depolama erişim izni gerekiyor. Açılan ekranda izni verip uygulamaya dönün.</p>
+      <button id="f-btnGrant" class="btn primary" type="button">İzin ver</button>
+    </section>
+
+    <main id="f-main" class="layout">
+      <nav id="f-home" class="home" aria-label="Konumlar"></nav>
+      <section id="f-browser" class="browser">
+        <div id="f-tools" class="tools">
+          <div id="f-crumbs" class="crumbs"></div>
+          <input id="f-search" type="search" placeholder="Bu klasörde ve altında ara" autocomplete="off" spellcheck="false">
+          <select id="f-sort" aria-label="Sıralama">
+            <option value="name-asc">İsim (A-Z)</option>
+            <option value="name-desc">İsim (Z-A)</option>
+            <option value="modified-desc">Tarih (en yeni)</option>
+            <option value="modified-asc">Tarih (en eski)</option>
+            <option value="size-desc">Boyut (büyükten küçüğe)</option>
+            <option value="size-asc">Boyut (küçükten büyüğe)</option>
+          </select>
+          <button id="f-btnHidden" class="btn small" type="button" aria-pressed="false">Gizli</button>
+          <button id="f-btnView" class="btn small" type="button">Izgara</button>
+          <button id="f-btnNew" class="btn small primary" type="button">+ Yeni</button>
+        </div>
+        <p id="f-status" class="status" role="status">Listeden bir konum seçin.</p>
+        <ul id="f-list" class="list"></ul>
+        <div id="f-pasteBar" class="bar" hidden>
+          <span id="f-pasteText"></span>
+          <button id="f-btnPasteCancel" class="btn small" type="button">Vazgeç</button>
+          <button id="f-btnPaste" class="btn small primary" type="button">Buraya yapıştır</button>
+        </div>
+        <div id="f-selectionBar" class="bar" hidden></div>
+      </section>
+    </main>
+      </section>
+      <section id="apps" class="view" hidden>
+      <section class="summary" aria-label="Özet">
+      <div><strong id="a-sumTotal">–</strong><span>Toplam</span></div>
+      <div><strong id="a-sumUser">–</strong><span>Kullanıcı</span></div>
+      <div><strong id="a-sumSystem">–</strong><span>Sistem</span></div>
+      <div><strong id="a-sumSize">–</strong><span>APK boyutu</span></div>
+    </section>
+
+    <main class="layout">
+      <section class="list-pane">
+        <div class="controls">
+          <input id="a-search" type="search" placeholder="Ad veya paket adı ara" autocomplete="off" spellcheck="false">
+          <select id="a-sort" aria-label="Sıralama">
+            <option value="name-asc">İsim (A-Z)</option>
+            <option value="name-desc">İsim (Z-A)</option>
+            <option value="size-desc">Boyut (büyükten küçüğe)</option>
+            <option value="size-asc">Boyut (küçükten büyüğe)</option>
+            <option value="install-desc">Kurulum (en yeni)</option>
+            <option value="install-asc">Kurulum (en eski)</option>
+            <option value="update-desc">Güncelleme (en yeni)</option>
+            <option value="update-asc">Güncelleme (en eski)</option>
+          </select>
+          <nav class="tabs" id="a-tabs">
+            <button type="button" data-filter="all" class="active">Tümü</button>
+            <button type="button" data-filter="user">Kullanıcı</button>
+            <button type="button" data-filter="system">Sistem</button>
+            <button type="button" data-filter="disabled">Devre Dışı</button>
+          </nav>
+        </div>
+        <p id="a-status" class="status" role="status">Uygulamalar yükleniyor…</p>
+        <ul id="a-list" class="list"></ul>
+        <div id="a-selectionBar" class="selection-bar" hidden>
+          <span id="a-selCount">0 seçili</span>
+          <button id="a-btnSelAll" class="btn small" type="button">Tümünü seç</button>
+          <button id="a-btnSelCancel" class="btn small" type="button">Vazgeç</button>
+          <button id="a-btnSelUninstall" class="btn small danger" type="button" disabled>Kaldır</button>
+        </div>
+      </section>
+
+      <aside id="a-detail" class="detail-pane" aria-label="Uygulama detayı">
+        <p class="empty">Detayları görmek için listeden bir uygulama seçin.</p>
+      </aside>
+    </main>
+      </section>
+      <nav class="nav" id="nav">
+        <button type="button" data-view="files" class="active"><span>📁</span>Dosyalar</button>
+        <button type="button" data-view="apps"><span>📱</span>Uygulamalar</button>
+      </nav>
+    </div>
+  </div>
+
+  <div id="editor" class="editor" hidden>
+    <header class="topbar">
+      <button id="btnEditorClose" class="icon-btn" type="button" aria-label="Kapat">←</button>
+      <h1 id="editorTitle"></h1>
+      <button id="btnEditorSave" class="btn small primary" type="button">Kaydet</button>
+    </header>
+    <textarea id="editorText" spellcheck="false" autocapitalize="off"></textarea>
+  </div>
+
+  <div id="dialog" class="backdrop" hidden>
+    <div class="dialog" role="dialog" aria-modal="true">
+      <p id="dialogText"></p>
+      <input id="dialogInput" type="text" autocomplete="off" spellcheck="false">
+      <div id="dialogActions" class="dialog-actions"></div>
+    </div>
+  </div>
+  <div id="progress" class="backdrop" hidden>
+    <div class="dialog">
+      <p id="progressText">İşlem sürüyor…</p>
+      <div class="dialog-actions"><button id="btnCancelOp" class="btn" type="button">İptal et</button></div>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="alert" hidden></div>
+  <script src="js/ui.js"></script>
+  <script src="js/files.js"></script>
+  <script src="js/apps.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
