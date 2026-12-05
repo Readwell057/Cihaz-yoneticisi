@@ -14,6 +14,9 @@ Yedeklemeden sonra "Dosyalarda göster" ile yedek klasörüne geçilir.
 2. **Actions** sekmesinde işin bitmesini bekleyin.
 3. **Artifacts** bölümünden APK'yı indirin.
 
+## Tema
+Üstteki 🎨 düğmesi: sistem/açık/koyu/siyah görünüm, arka plan tonu, vurgu rengi, yazı boyutu, köşeler, liste sıklığı.
+
 ## Notlar
 - Dosyalar sekmesi için Android 11+ cihazlarda "Tüm dosyalara erişim" izni gerekir.
 - Gösterilen uygulama boyutu APK boyutudur. Parçalı uygulamalar `.apks` olarak yedeklenir.

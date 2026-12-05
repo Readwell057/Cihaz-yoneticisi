@@ -3,6 +3,7 @@ package com.cihazyoneticisi.app;
 import android.Manifest;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.database.Cursor;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
@@ -17,6 +18,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.StatFs;
+import android.util.Size;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.Window;
@@ -56,6 +58,9 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(
@@ -73,7 +78,8 @@ public class FileManagerPlugin extends Plugin {
     private static final String ORIGIN = ".dy_kaynak";
     private static final int MAX_RESULTS = 1000;
     private static final int MAX_TEXT = 1024 * 1024;
-    private static final int THUMB = 144;
+    private static final int THUMB = 192;
+    private static final int MAX_CATEGORY = 3000;
 
     private static final Set<String> IMAGES = set("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif");
     private static final Set<String> VIDEOS = set("mp4", "mkv", "avi", "mov", "webm", "3gp", "m4v");
@@ -87,6 +93,14 @@ public class FileManagerPlugin extends Plugin {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService reader = Executors.newFixedThreadPool(3);
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    // Küçük resimlerde en son istenen (ekranda görünen) önce hazırlanır
+    private final ExecutorService thumbs = new ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS,
+        new LinkedBlockingDeque<Runnable>() {
+            @Override
+            public boolean offer(Runnable task) {
+                return offerFirst(task);
+            }
+        });
 
     private static Set<String> set(String... values) {
         return new HashSet<>(Arrays.asList(values));
@@ -111,6 +125,7 @@ public class FileManagerPlugin extends Plugin {
         cancelled.set(true);
         worker.shutdown();
         reader.shutdown();
+        thumbs.shutdown();
     }
 
     // ---------------------------------------------------------------- İzin
@@ -334,8 +349,73 @@ public class FileManagerPlugin extends Plugin {
     public void category(PluginCall call) {
         run(reader, call, () -> {
             String type = call.getString("type", "");
-            walk(call, roots(), file -> !file.isDirectory() && kind(file).equals(type));
+            if (!queryIndex(call, type)) {
+                walk(call, roots(), file -> !file.isDirectory() && kind(file).equals(type));
+            }
         });
+    }
+
+    private static Set<String> extensionsOf(String type) {
+        switch (type) {
+            case "image": return IMAGES;
+            case "video": return VIDEOS;
+            case "audio": return AUDIO;
+            case "document": return DOCUMENTS;
+            case "archive": return ARCHIVES;
+            case "apk": return APKS;
+            default: return Collections.emptySet();
+        }
+    }
+
+    /**
+     * Android'in hazır medya dizininden en yeni dosyaları okur; tüm depolamayı taramaktan çok daha hızlıdır.
+     * Dizin sonuç vermezse false döner ve klasör taraması yapılır.
+     */
+    private boolean queryIndex(PluginCall call, String type) {
+        Set<String> extensions = extensionsOf(type);
+        if (extensions.isEmpty()) return false;
+        StringBuilder where = new StringBuilder();
+        List<String> args = new ArrayList<>();
+        for (String ext : extensions) {
+            if (where.length() > 0) where.append(" OR ");
+            where.append(MediaStore.MediaColumns.DATA).append(" LIKE ?");
+            args.add("%." + ext);
+        }
+        String[] columns = {
+            MediaStore.MediaColumns.DATA,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATE_MODIFIED
+        };
+        JSArray items = new JSArray();
+        boolean truncated = false;
+        try (Cursor cursor = getContext().getContentResolver().query(
+                MediaStore.Files.getContentUri("external"), columns, where.toString(),
+                args.toArray(new String[0]), MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+            if (cursor == null) return false;
+            while (cursor.moveToNext()) {
+                String path = cursor.getString(0);
+                if (path == null || path.contains("/.") || path.contains("/Android/")) continue;
+                File file = new File(path);
+                if (!file.isFile()) continue; // dizinde kalmış eski kayıt
+                if (items.length() >= MAX_CATEGORY) {
+                    truncated = true;
+                    break;
+                }
+                JSObject object = new JSObject();
+                object.put("name", file.getName());
+                object.put("path", path);
+                object.put("dir", false);
+                object.put("kind", type);
+                object.put("size", cursor.getLong(1));
+                object.put("modified", cursor.getLong(2) * 1000L);
+                items.put(object);
+            }
+        } catch (RuntimeException e) {
+            return false;
+        }
+        if (items.length() == 0) return false;
+        resolveItems(call, items, truncated);
+        return true;
     }
 
     @PluginMethod
@@ -385,21 +465,24 @@ public class FileManagerPlugin extends Plugin {
 
     @PluginMethod
     public void thumbnail(PluginCall call) {
-        run(reader, call, () -> {
+        run(thumbs, call, () -> {
             File file = safe(call.getString("path"));
             File dir = new File(getContext().getCacheDir(), "thumbs");
             if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("Önbellek yok");
+            boolean apk = kind(file).equals("apk");
             String key = Integer.toHexString(file.getAbsolutePath().hashCode())
-                + "_" + file.lastModified() + "_" + file.length() + ".png";
+                + "_" + file.lastModified() + "_" + file.length() + (apk ? ".png" : ".jpg");
             File out = new File(dir, key);
             if (!out.exists()) {
                 Bitmap bitmap = makeThumbnail(file);
                 if (bitmap == null) throw new IOException("Küçük resim oluşturulamadı");
-                try (OutputStream os = new FileOutputStream(out)) {
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 90, os);
+                File temp = File.createTempFile("thumb", ".tmp", dir);
+                try (OutputStream os = new FileOutputStream(temp)) {
+                    bitmap.compress(apk ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 85, os);
                 } finally {
                     bitmap.recycle();
                 }
+                if (!temp.renameTo(out)) temp.delete();
             }
             JSObject result = new JSObject();
             result.put("thumb", out.getAbsolutePath());
@@ -408,24 +491,31 @@ public class FileManagerPlugin extends Plugin {
     }
 
     @SuppressWarnings("deprecation")
-    private Bitmap makeThumbnail(File file) {
+    private Bitmap makeThumbnail(File file) throws IOException {
         String type = kind(file);
-        if (type.equals("image")) {
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            options.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(file.getAbsolutePath(), options);
-            if (options.outWidth <= 0) return null;
-            int sample = 1;
-            while (Math.min(options.outWidth, options.outHeight) / (sample * 2) >= THUMB) sample *= 2;
-            options.inJustDecodeBounds = false;
-            options.inSampleSize = sample;
-            Bitmap full = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
-            return full == null ? null : ThumbnailUtils.extractThumbnail(full, THUMB, THUMB);
-        }
-        if (type.equals("video")) {
-            Bitmap frame = ThumbnailUtils.createVideoThumbnail(file.getAbsolutePath(),
-                MediaStore.Images.Thumbnails.MINI_KIND);
-            return frame == null ? null : ThumbnailUtils.extractThumbnail(frame, THUMB, THUMB);
+        if (type.equals("image") || type.equals("video")) {
+            Bitmap source;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Varsa fotoğrafın gömülü önizlemesini kullanır ve yönünü düzeltir
+                Size size = new Size(THUMB, THUMB);
+                source = type.equals("image")
+                    ? ThumbnailUtils.createImageThumbnail(file, size, null)
+                    : ThumbnailUtils.createVideoThumbnail(file, size, null);
+            } else if (type.equals("video")) {
+                source = ThumbnailUtils.createVideoThumbnail(file.getAbsolutePath(),
+                    MediaStore.Images.Thumbnails.MINI_KIND);
+            } else {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+                if (options.outWidth <= 0) return null;
+                int sample = 1;
+                while (Math.min(options.outWidth, options.outHeight) / (sample * 2) >= THUMB) sample *= 2;
+                options.inJustDecodeBounds = false;
+                options.inSampleSize = sample;
+                source = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+            }
+            return source == null ? null : ThumbnailUtils.extractThumbnail(source, THUMB, THUMB);
         }
         if (type.equals("apk")) {
             PackageInfo info = getContext().getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(), 0);
@@ -743,9 +833,17 @@ public class FileManagerPlugin extends Plugin {
     @SuppressWarnings("deprecation")
     public void setTheme(PluginCall call) {
         boolean dark = Boolean.TRUE.equals(call.getBoolean("dark", true));
+        String background = call.getString("color", dark ? "#121416" : "#F4F5F6");
+        Double requested = call.getDouble("textScale", 1.0);
+        double textScale = requested == null ? 1.0 : Math.max(0.8, Math.min(1.4, requested));
         getActivity().runOnUiThread(() -> {
             Window window = getActivity().getWindow();
-            int color = Color.parseColor(dark ? "#121416" : "#F4F5F6");
+            int color;
+            try {
+                color = Color.parseColor(background);
+            } catch (IllegalArgumentException e) {
+                color = Color.parseColor(dark ? "#121416" : "#F4F5F6");
+            }
             window.getDecorView().setBackgroundColor(color);
             window.setStatusBarColor(color);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) window.setNavigationBarColor(color);
@@ -753,6 +851,9 @@ public class FileManagerPlugin extends Plugin {
                 WindowCompat.getInsetsController(window, window.getDecorView());
             controller.setAppearanceLightStatusBars(!dark);
             controller.setAppearanceLightNavigationBars(!dark);
+            // Telefonun yazı boyutu ayarı korunur, üzerine uygulama tercihi uygulanır
+            float system = getContext().getResources().getConfiguration().fontScale;
+            getBridge().getWebView().getSettings().setTextZoom((int) Math.round(100 * system * textScale));
             call.resolve();
         });
     }

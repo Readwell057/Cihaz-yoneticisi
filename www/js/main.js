@@ -1,7 +1,6 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
   const views = { files: window.FilesView, apps: window.AppsView };
   let current = 'files';
 
@@ -25,23 +24,16 @@
     if (refresh) views[name].refresh();
   }
 
-  function applyTheme(theme) {
-    document.documentElement.dataset.theme = theme;
-    $('btnTheme').textContent = theme === 'dark' ? '☀' : '☾';
-    store.set('cy.theme', theme);
-    if (plugins.FileManager) plugins.FileManager.setTheme({ dark: theme === 'dark' }).catch(() => {});
-  }
-
   // Android geri tuşu: pencere → açık sekmenin içi → Dosyalar sekmesi → uygulamadan çık
   window.__handleBack = () => {
+    if (window.Theme.isOpen()) { window.Theme.close(); return true; }
     if (window.UI.dialogOpen()) { window.UI.closeDialog(); return true; }
     if (views[current].back()) return true;
     if (current !== 'files') { show('files'); return true; }
     return false;
   };
 
-  applyTheme(store.get('cy.theme') === 'light' ? 'light' : 'dark');
-  $('btnTheme').onclick = () => applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  window.Theme.init();
   $('btnRefresh').onclick = () => views[current].refresh();
   $('btnBack').onclick = () => views.files.goUp();
   $('nav').onclick = (e) => {

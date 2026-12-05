@@ -14,7 +14,7 @@
       <h1 id="title">Dosyalar</h1>
       <button id="btnSelect" class="btn small" type="button" aria-pressed="false" aria-label="Çoklu seçim" hidden>Seç</button>
       <button id="btnRefresh" class="icon-btn" type="button" aria-label="Yenile">⟳</button>
-      <button id="btnTheme" class="icon-btn" type="button" aria-label="Temayı değiştir">☀</button>
+      <button id="btnTheme" class="icon-btn" type="button" aria-label="Tema ayarları">🎨</button>
     </header>
     <div id="shell">
       <section id="files" class="view">
@@ -126,7 +126,18 @@
     </div>
   </div>
   <div id="toast" class="toast" role="alert" hidden></div>
+  <div id="themePanel" class="sheet-backdrop" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Tema ayarları">
+      <div class="sheet-head">
+        <h2>Tema</h2>
+        <button id="themeReset" class="btn small" type="button">Sıfırla</button>
+        <button id="themeClose" class="btn small primary" type="button">Tamam</button>
+      </div>
+      <div id="themeBody" class="sheet-body"></div>
+    </div>
+  </div>
   <script src="js/ui.js"></script>
+  <script src="js/theme.js"></script>
   <script src="js/files.js"></script>
   <script src="js/apps.js"></script>
   <script src="js/main.js"></script>
