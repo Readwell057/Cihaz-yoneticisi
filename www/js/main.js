@@ -3,6 +3,13 @@
   const $ = (id) => document.getElementById(id);
   const views = { files: window.FilesView, apps: window.AppsView };
   let current = 'files';
+  let appsStale = true;
+  let pending;
+
+  function refreshNow(name) {
+    if (name === 'apps') appsStale = false;
+    views[name].refresh();
+  }
 
   const store = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
@@ -20,8 +27,9 @@
       $('title').textContent = 'Uygulamalar';
       $('btnBack').hidden = true;
     }
-    // Diğer sekmede yapılan kurulum, silme veya yedekleme burada görünsün
-    if (refresh) views[name].refresh();
+    // Önce sekme ekrana gelir; tazeleme geçiş bittikten sonra ve yalnızca gerekirse yapılır
+    clearTimeout(pending);
+    if (refresh && (name === 'files' || appsStale)) pending = setTimeout(() => refreshNow(name), 200);
   }
 
   // Android geri tuşu: pencere → açık sekmenin içi → Dosyalar sekmesi → uygulamadan çık
@@ -34,7 +42,7 @@
   };
 
   window.Theme.init();
-  $('btnRefresh').onclick = () => views[current].refresh();
+  $('btnRefresh').onclick = () => refreshNow(current);
   $('btnBack').onclick = () => views.files.goUp();
   $('nav').onclick = (e) => {
     const tab = e.target.closest('button');
@@ -50,8 +58,12 @@
   views.files.init();
   const start = store.get('cy.view') === 'apps' ? 'apps' : 'files';
   show(start, start === 'apps');
+  // Uygulama listesi arka planda hazırlanır, ilk geçiş beklemez
+  if (start === 'files') setTimeout(() => { if (appsStale) refreshNow('apps'); }, 900);
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') views[current].refresh();
+    if (document.visibilityState !== 'visible') return;
+    appsStale = true;
+    refreshNow(current);
   });
 })();

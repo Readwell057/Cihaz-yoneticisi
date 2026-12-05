@@ -101,6 +101,15 @@ window.AppsView = (() => {
     $('btnRefresh').disabled = true;
     try {
       const { apps } = await native.getApps();
+      // Değişiklik yoksa liste yeniden çizilmez
+      const signature = (list) => JSON.stringify(list.map(({ icon, ...rest }) => rest));
+      const unchanged = state.apps.length > 0 && signature(apps) === signature(state.apps)
+        && apps.every((a) => a.icon === '' || a.icon === (findApp(a.packageName) || {}).icon);
+      if (unchanged) {
+        if (state.current) showDetail(state.current, false);
+        loadMissingIcons();
+        return;
+      }
       state.apps = apps;
       for (const pkg of [...state.selected]) if (!findApp(pkg)) state.selected.delete(pkg);
       saveCache();
@@ -157,7 +166,7 @@ window.AppsView = (() => {
     const selected = state.selected.has(app.packageName);
     const locked = state.selecting && !canUninstall(app);
     const row = el('li', { className: 'row', tabIndex: 0 },
-      state.selecting && el('span', { className: 'check', textContent: selected ? '✓' : '' }),
+      state.selecting && el('span', { className: 'check' }, selected && window.Icons.get('check')),
       iconElement(app),
       el('div', { className: 'info' },
         el('b', { textContent: app.name }),
@@ -174,11 +183,24 @@ window.AppsView = (() => {
     return row;
   }
 
+  /* Uzun liste parça parça çizilir: sekme geçişi beklemez */
+  const PAGE = 60;
+  let shown = PAGE;
+
+  function appendMore() {
+    const list = $('list');
+    if (list.scrollTop + list.clientHeight < list.scrollHeight - 600) return;
+    const apps = visibleApps();
+    if (shown >= apps.length) return;
+    list.append(...apps.slice(shown, shown + PAGE).map(renderRow));
+    shown += PAGE;
+  }
+
   function renderList() {
     const apps = visibleApps();
     const list = $('list');
     const scroll = list.scrollTop;
-    list.replaceChildren(...apps.map(renderRow));
+    list.replaceChildren(...apps.slice(0, shown).map(renderRow));
     list.scrollTop = scroll;
     $('status').hidden = apps.length > 0;
     if (!apps.length) {
@@ -442,11 +464,13 @@ window.AppsView = (() => {
 
     $('search').addEventListener('input', (e) => {
       state.query = e.target.value;
+      shown = PAGE;
       $('list').scrollTop = 0;
       renderList();
     });
     $('sort').onchange = (e) => {
       state.sort = e.target.value;
+      shown = PAGE;
       renderList();
       $('list').scrollTop = 0;
     };
@@ -454,6 +478,7 @@ window.AppsView = (() => {
       const tab = e.target.closest('button');
       if (!tab) return;
       state.filter = tab.dataset.filter;
+      shown = PAGE;
       $('tabs').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === tab));
       renderList();
       $('list').scrollTop = 0;
@@ -466,6 +491,7 @@ window.AppsView = (() => {
     };
     $('btnSelUninstall').onclick = uninstallSelected;
     setupListGestures();
+    $('list').addEventListener('scroll', appendMore, { passive: true });
 
     loadCache();
     if (state.apps.length) { renderSummary(); renderList(); }

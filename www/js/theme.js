@@ -7,16 +7,16 @@ window.Theme = (() => {
 
   const GROUPS = [
     ['mode', 'Görünüm', [['system', 'Sistem'], ['light', 'Açık'], ['dark', 'Koyu'], ['black', 'Siyah']]],
-    ['tint', 'Arka plan tonu', [['neutral', 'Antrasit'], ['blue', 'Lacivert'], ['green', 'Orman'], ['purple', 'Mor'], ['warm', 'Sıcak']]],
+    ['tint', 'Arka plan tonu', [['neutral', 'Grafit'], ['blue', 'Lacivert'], ['green', 'Orman'], ['purple', 'Mor'], ['warm', 'Sıcak']]],
     ['text', 'Yazı boyutu', [[0.9, 'Küçük'], [1, 'Normal'], [1.15, 'Büyük']]],
     ['round', 'Köşeler', [[0.25, 'Keskin'], [1, 'Yumuşak'], [1.7, 'Yuvarlak']]],
     ['density', 'Liste sıklığı', [['compact', 'Sıkı'], ['normal', 'Rahat']]]
   ];
-  const ACCENTS = [['Zümrüt', '#10b981'], ['Mavi', '#3b82f6'], ['Turkuaz', '#06b6d4'], ['Mor', '#8b5cf6'],
+  const ACCENTS = [['Kobalt', '#3d6df2'], ['Zümrüt', '#10b981'], ['Turkuaz', '#06b6d4'], ['Mor', '#8b5cf6'],
     ['Pembe', '#ec4899'], ['Kırmızı', '#ef4444'], ['Turuncu', '#f97316'], ['Sarı', '#eab308']];
-  const TINTS = { neutral: [210, 9], blue: [222, 32], green: [160, 20], purple: [265, 24], warm: [28, 16] };
-  const LEVELS = { dark: [8, 12, 16, 21], black: [0, 6, 10, 16], light: [95.5, 100, 93, 87] };
-  const DEFAULTS = { mode: 'dark', tint: 'neutral', accent: '#10b981', text: 1, round: 1, density: 'normal' };
+  const TINTS = { neutral: [222, 13], blue: [222, 32], green: [160, 20], purple: [265, 24], warm: [28, 16] };
+  const LEVELS = { dark: [6, 10.5, 15, 19], black: [0, 6, 10.5, 15], light: [95.5, 100, 92.5, 88] };
+  const DEFAULTS = { mode: 'dark', tint: 'neutral', accent: '#3d6df2', text: 1, round: 1, density: 'normal' };
 
   const media = window.matchMedia('(prefers-color-scheme: light)');
   let look = { ...DEFAULTS };
@@ -69,7 +69,8 @@ window.Theme = (() => {
     root.dataset.theme = dark ? 'dark' : 'light';
     root.dataset.density = look.density;
     Object.entries({ '--bg': bg, '--surface': surface, '--surface-2': surface2, '--border': border,
-      '--accent': accent, '--on-accent': onAccent, '--round': look.round })
+      '--accent': accent, '--on-accent': onAccent, '--round': look.round,
+      '--accent-soft': `rgba(${rgb(accent).join(',')},${dark ? 0.18 : 0.12})` })
       .forEach(([name, value]) => root.style.setProperty(name, value));
     if (plugins.FileManager) plugins.FileManager.setTheme({ dark, color: bg, textScale: look.text }).catch(() => {});
   }

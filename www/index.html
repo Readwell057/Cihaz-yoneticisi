@@ -10,11 +10,11 @@
 <body>
   <div id="app">
     <header class="topbar">
-      <button id="btnBack" class="icon-btn" type="button" aria-label="Geri" hidden>←</button>
+      <button id="btnBack" class="icon-btn" type="button" aria-label="Geri" data-i="back" hidden></button>
       <h1 id="title">Dosyalar</h1>
       <button id="btnSelect" class="btn small" type="button" aria-pressed="false" aria-label="Çoklu seçim" hidden>Seç</button>
-      <button id="btnRefresh" class="icon-btn" type="button" aria-label="Yenile">⟳</button>
-      <button id="btnTheme" class="icon-btn" type="button" aria-label="Tema ayarları">🎨</button>
+      <button id="btnRefresh" class="icon-btn" type="button" aria-label="Yenile" data-i="refresh"></button>
+      <button id="btnTheme" class="icon-btn" type="button" aria-label="Tema ayarları" data-i="theme"></button>
     </header>
     <div id="shell">
       <section id="files" class="view">
@@ -37,9 +37,9 @@
             <option value="size-desc">Boyut (büyükten küçüğe)</option>
             <option value="size-asc">Boyut (küçükten büyüğe)</option>
           </select>
-          <button id="f-btnHidden" class="btn small" type="button" aria-pressed="false">Gizli</button>
+          <button id="f-btnHidden" class="btn small" type="button" aria-pressed="false" data-i="eye">Gizli</button>
           <button id="f-btnView" class="btn small" type="button">Izgara</button>
-          <button id="f-btnNew" class="btn small primary" type="button">+ Yeni</button>
+          <button id="f-btnNew" class="btn small primary" type="button" data-i="plus">Yeni</button>
         </div>
         <p id="f-status" class="status" role="status">Listeden bir konum seçin.</p>
         <ul id="f-list" class="list"></ul>
@@ -54,11 +54,11 @@
       </section>
       <section id="apps" class="view" hidden>
       <section class="summary" aria-label="Özet">
-      <div><strong id="a-sumTotal">–</strong><span>Toplam</span></div>
-      <div><strong id="a-sumUser">–</strong><span>Kullanıcı</span></div>
-      <div><strong id="a-sumSystem">–</strong><span>Sistem</span></div>
-      <div><strong id="a-sumSize">–</strong><span>APK boyutu</span></div>
-    </section>
+        <div class="total"><span>Uygulamaların APK boyutu</span><strong id="a-sumSize">–</strong></div>
+        <div><strong id="a-sumTotal">–</strong><span>Toplam</span></div>
+        <div><strong id="a-sumUser">–</strong><span>Kullanıcı</span></div>
+        <div><strong id="a-sumSystem">–</strong><span>Sistem</span></div>
+      </section>
 
     <main class="layout">
       <section class="list-pane">
@@ -97,15 +97,15 @@
     </main>
       </section>
       <nav class="nav" id="nav">
-        <button type="button" data-view="files" class="active"><span>📁</span>Dosyalar</button>
-        <button type="button" data-view="apps"><span>📱</span>Uygulamalar</button>
+        <button type="button" data-view="files" class="active" data-i="folder">Dosyalar</button>
+        <button type="button" data-view="apps" data-i="apps">Uygulamalar</button>
       </nav>
     </div>
   </div>
 
   <div id="editor" class="editor" hidden>
     <header class="topbar">
-      <button id="btnEditorClose" class="icon-btn" type="button" aria-label="Kapat">←</button>
+      <button id="btnEditorClose" class="icon-btn" type="button" aria-label="Kapat" data-i="back"></button>
       <h1 id="editorTitle"></h1>
       <button id="btnEditorSave" class="btn small primary" type="button">Kaydet</button>
     </header>
@@ -136,6 +136,7 @@
       <div id="themeBody" class="sheet-body"></div>
     </div>
   </div>
+  <script src="js/icons.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/theme.js"></script>
   <script src="js/files.js"></script>

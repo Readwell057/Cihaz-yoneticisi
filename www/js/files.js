@@ -8,7 +8,6 @@ window.FilesView = (() => {
   const cap = window.Capacitor;
   const fm = cap && cap.Plugins && cap.Plugins.FileManager;
 
-  const ICONS = { folder: '📁', image: '🖼️', video: '🎬', audio: '🎵', document: '📄', archive: '🗜️', apk: '📦', other: '📎' };
   const CATEGORIES = [['image', 'Resimler'], ['video', 'Videolar'], ['audio', 'Müzik'],
     ['document', 'Belgeler'], ['archive', 'Arşivler'], ['apk', 'APK']];
   const TEXT_EXT = /\.(txt|md|json|xml|csv|log|ini|conf|cfg|yml|yaml|js|css|html|htm|java|kt|py|sh|gradle|properties|srt)$/i;
@@ -119,39 +118,68 @@ window.FilesView = (() => {
     } catch (e) { toast(errorText(e)); }
   }
 
-  function place(title, subtitle, view, extra) {
-    const node = el('button', { type: 'button', className: 'place', onclick: () => go(view) },
-      el('b', { textContent: title }), extra, subtitle && el('small', { textContent: subtitle }));
-    node.classList.toggle('active', JSON.stringify(view) === JSON.stringify(state.view));
+  const isCurrent = (view) => JSON.stringify(view) === JSON.stringify(state.view);
+
+  function place(title, subtitle, view, icon, kind) {
+    const node = el('button', { type: 'button', className: 'place link', onclick: () => go(view) },
+      el('span', { className: 'badge-icon k-' + kind }, window.Icons.get(icon)),
+      el('span', { className: 'text' }, el('b', { textContent: title }), subtitle && el('small', { textContent: subtitle })),
+      window.Icons.get('chevron'));
+    node.classList.toggle('active', isCurrent(view));
     return node;
   }
 
+  /* Depolama kartı: önce boş alan okunur */
+  function storageCard(root) {
+    const view = { type: 'folder', path: root.path };
+    const used = root.total - root.free;
+    const percent = root.total ? Math.round((used / root.total) * 100) : 0;
+    const fill = el('i');
+    fill.style.width = percent + '%';
+    const node = el('button', { type: 'button', className: 'place storage', onclick: () => go(view) },
+      el('span', { className: 'storage-name' }, el('b', { textContent: root.name }), window.Icons.get('chevron')),
+      el('span', { className: 'storage-free' }, el('strong', { textContent: formatSize(root.free) }), ' boş'),
+      el('span', { className: 'meter' }, fill),
+      el('small', { textContent: `${formatSize(root.total)} alanın %${percent} kadarı dolu` }));
+    node.classList.toggle('active', isCurrent(view));
+    return node;
+  }
+
+  const group = (...children) => el('div', { className: 'group' }, ...children);
+
   function renderHome() {
     const home = $('home');
-    const nodes = [el('h2', { textContent: 'Depolama' })];
-    state.roots.forEach((root) => {
-      const used = root.total - root.free;
-      const fill = el('i');
-      fill.style.width = (root.total ? (used / root.total) * 100 : 0) + '%';
-      nodes.push(place(root.name, `${formatSize(used)} dolu / ${formatSize(root.total)} · ${formatSize(root.free)} boş`,
-        { type: 'folder', path: root.path }, el('div', { className: 'meter' }, fill)));
-    });
+    const scroll = home.scrollTop;
+    const nodes = state.roots.map(storageCard);
+
+    nodes.push(el('div', { className: 'cats' }, ...CATEGORIES.map(([kind, title]) => {
+      const view = { type: 'category', kind, title };
+      const tile = el('button', { type: 'button', className: 'place', onclick: () => go(view) },
+        el('span', { className: 'badge-icon k-' + kind }, window.Icons.get(kind)), title);
+      tile.classList.toggle('active', isCurrent(view));
+      return tile;
+    })));
+
     if (state.downloads) {
-      nodes.push(place('⬇ İndirilenler', '', { type: 'folder', path: state.downloads }),
-        place('📦 APK yedekleri', '', { type: 'folder', path: state.downloads + '/AppManager_Backups' }));
+      nodes.push(el('h2', { textContent: 'Hızlı erişim' }), group(
+        place('İndirilenler', '', { type: 'folder', path: state.downloads }, 'download', 'folder'),
+        place('APK yedekleri', '', { type: 'folder', path: state.downloads + '/AppManager_Backups' }, 'apk', 'apk')));
     }
-
-    nodes.push(el('h2', { textContent: 'Kategoriler' }), el('div', { className: 'cats' },
-      ...CATEGORIES.map(([kind, title]) => el('button', {
-        type: 'button', className: 'place', onclick: () => go({ type: 'category', kind, title })
-      }, el('span', { textContent: ICONS[kind] }), title))));
-
     if (state.favorites.length) {
-      nodes.push(el('h2', { textContent: 'Sık kullanılanlar' }));
-      state.favorites.forEach((path) => nodes.push(place('★ ' + baseName(path), path, { type: 'folder', path })));
+      nodes.push(el('h2', { textContent: 'Sık kullanılanlar' }), group(...state.favorites.map((path) =>
+        place(baseName(path), path, { type: 'folder', path }, 'star', 'archive'))));
     }
-    nodes.push(el('h2', { textContent: 'Diğer' }), place('🗑 Çöp kutusu', 'Silinenleri geri yükleyin', { type: 'trash' }));
+    nodes.push(group(place('Çöp kutusu', 'Silinenleri geri yükleyin', { type: 'trash' }, 'trash', 'other')));
     home.replaceChildren(...nodes);
+    home.scrollTop = scroll;
+  }
+
+  /* Klasör değişiminde kısa bir giriş hareketi */
+  function animateList() {
+    const list = $('list');
+    list.classList.remove('enter');
+    void list.offsetWidth;
+    list.classList.add('enter');
   }
 
   /* ---------- Gezinme ---------- */
@@ -168,6 +196,7 @@ window.FilesView = (() => {
     renderHome();
     shown = PAGE;
     $('list').scrollTop = 0;
+    animateList();
     await reload();
   }
 
@@ -315,7 +344,7 @@ window.FilesView = (() => {
 
   function renderRow(item) {
     const selected = state.selected.has(item.path);
-    const icon = el('div', { className: 'icon', textContent: selected ? '✓' : ICONS[item.kind] || ICONS.other });
+    const icon = el('div', { className: 'icon k-' + item.kind }, window.Icons.get(selected ? 'check' : item.kind));
     if (!selected && ['image', 'video', 'apk'].includes(item.kind)) {
       icon.dataset.thumb = item.path;
       icon.dataset.key = thumbKey(item);
@@ -384,7 +413,7 @@ window.FilesView = (() => {
     $('btnHidden').hidden = !isFolder;
     $('sort').options[0].textContent = view && view.type === 'category' ? 'Varsayılan (en yeni)' : 'İsim (A-Z)';
     $('btnHidden').setAttribute('aria-pressed', String(state.hidden));
-    $('btnView').textContent = state.grid ? 'Liste' : 'Izgara';
+    $('btnView').replaceChildren(window.Icons.get(state.grid ? 'list' : 'grid'), state.grid ? 'Liste' : 'Izgara');
     $('search').placeholder = isFolder ? 'Bu klasörde ve altında ara' : 'Listede ara';
     renderCrumbs();
 

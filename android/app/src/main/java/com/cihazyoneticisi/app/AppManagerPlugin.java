@@ -56,6 +56,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.Deflater;
@@ -129,11 +132,29 @@ public class AppManagerPlugin extends Plugin {
         });
     }
 
+    // Uygulama adını ve açılabilirliğini okumak yavaştır; sürüm değişmedikçe saklanır
+    private final Map<String, Object[]> labelCache = new ConcurrentHashMap<>();
+
+    private Object[] labelOf(PackageInfo info) {
+        ApplicationInfo ai = info.applicationInfo;
+        String key = info.packageName + "|" + info.lastUpdateTime + "|" + ai.enabled + "|" + Locale.getDefault();
+        Object[] cached = labelCache.get(key);
+        if (cached == null) {
+            cached = new Object[] {
+                String.valueOf(ai.loadLabel(pm())),
+                pm().getLaunchIntentForPackage(info.packageName) != null
+            };
+            labelCache.put(key, cached);
+        }
+        return cached;
+    }
+
     private JSObject summary(PackageInfo info) {
         ApplicationInfo ai = info.applicationInfo;
         JSObject app = new JSObject();
         app.put("packageName", info.packageName);
-        app.put("name", String.valueOf(ai.loadLabel(pm())));
+        Object[] label = labelOf(info);
+        app.put("name", (String) label[0]);
         app.put("versionName", info.versionName != null ? info.versionName : "-");
         app.put("versionCode", PackageInfoCompat.getLongVersionCode(info));
         long size = 0;
@@ -146,7 +167,7 @@ public class AppManagerPlugin extends Plugin {
         app.put("system", (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0);
         app.put("updatedSystem", (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0);
         app.put("enabled", ai.enabled);
-        app.put("launchable", pm().getLaunchIntentForPackage(info.packageName) != null);
+        app.put("launchable", (boolean) (Boolean) label[1]);
         app.put("isSelf", info.packageName.equals(getContext().getPackageName()));
         File icon = iconFile(info);
         app.put("icon", icon.exists() ? icon.getAbsolutePath() : "");
