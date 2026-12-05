@@ -1,0 +1,107 @@
+name: APK Derle
+
+on:
+  push:
+    paths:
+      - '*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-derle
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: ZIP'i aç ve depoya yükle
+        run: |
+          set -euo pipefail
+
+          # Birden fazla ZIP varsa en son yüklenen kullanılır
+          ZIP=""
+          NEWEST=0
+          for f in *.zip; do
+            [ -f "$f" ] || continue
+            t=$(git log -1 --format=%ct -- "$f")
+            if [ "${t:-0}" -ge "$NEWEST" ]; then NEWEST="${t:-0}"; ZIP="$f"; fi
+          done
+          if [ -z "$ZIP" ]; then
+            echo "::error::Deponun ana dizininde ZIP dosyası yok."
+            exit 1
+          fi
+          echo "Açılan dosya: $ZIP"
+
+          TMP=$(mktemp -d)
+          unzip -q "$ZIP" -d "$TMP"
+
+          # ZIP içinde proje bir alt klasörde olsa da bulunur
+          CONFIG=$(find "$TMP" -name capacitor.config.json -not -path '*/node_modules/*' -not -path '*/__MACOSX/*' | head -n 1)
+          if [ -z "$CONFIG" ]; then
+            echo "::error::ZIP içinde capacitor.config.json bulunamadı."
+            exit 1
+          fi
+          SRC=$(dirname "$CONFIG")
+
+          # İş akışı dosyasına dokunulmaz (GitHub buna izin vermez)
+          rm -rf "$SRC/.github" "$SRC/.git"
+          rm -rf android www
+          cp -a "$SRC/." .
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Depo zaten güncel."
+          else
+            git commit -m "ZIP içeriği açıldı: $ZIP"
+            git push
+          fi
+
+      - name: Node.js kur
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: JDK 21 kur
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Android SDK kur
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+
+      - name: Gradle kur
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.14.3'
+          cache-provider: basic
+
+      - name: Bağımlılıkları yükle
+        run: npm install --no-audit --no-fund
+
+      - name: Capacitor senkronizasyonu
+        run: npx cap sync android
+
+      - name: Debug APK derle
+        working-directory: android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: APK'yı yükle
+        uses: actions/upload-artifact@v7
+        with:
+          name: DosyaYoneticisi-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
