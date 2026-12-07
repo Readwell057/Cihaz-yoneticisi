@@ -617,6 +617,12 @@ window.FilesView = (() => {
 
   const refresh = () => (fm ? checkAccess() : Promise.resolve()).catch((e) => toast(errorText(e)));
 
+  async function openView(view) {
+    try {
+      if (await checkAccess()) await go(view);
+    } catch (e) { toast(errorText(e)); }
+  }
+
   function setActive(on) {
     active = on;
     if (on) updateHeader();
@@ -671,5 +677,5 @@ window.FilesView = (() => {
     refresh();
   }
 
-  return { init, back, refresh, setActive, goUp, openBackups };
+  return { init, back, refresh, setActive, goUp, openBackups, open: openView };
 })();

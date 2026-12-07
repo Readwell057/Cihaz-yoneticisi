@@ -497,5 +497,5 @@ window.AppsView = (() => {
     if (state.apps.length) { renderSummary(); renderList(); }
   }
 
-  return { init, back, refresh: () => { if (native && !state.busy) refresh(); } };
+  return { init, back, open: (pkg) => showDetail(pkg, true), refresh: () => { if (native && !state.busy) refresh(); } };
 })();

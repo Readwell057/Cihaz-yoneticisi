@@ -1,20 +1,21 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const views = { files: window.FilesView, apps: window.AppsView };
+  const views = { files: window.FilesView, apps: window.AppsView, stats: window.StatsView };
+  const TITLES = { apps: 'Uygulamalar', stats: 'İstatistik' };
   let current = 'files';
   let appsStale = true;
   let pending;
-
-  function refreshNow(name) {
-    if (name === 'apps') appsStale = false;
-    views[name].refresh();
-  }
 
   const store = {
     get(key) { try { return localStorage.getItem(key); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, value); } catch { /* kota dolu */ } }
   };
+
+  function refreshNow(name, force) {
+    if (name === 'apps') appsStale = false;
+    views[name].refresh(force);
+  }
 
   function show(name, refresh = true) {
     current = name;
@@ -23,13 +24,13 @@
     $('nav').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
     $('btnSelect').hidden = name !== 'apps';
     views.files.setActive(name === 'files');
-    if (name === 'apps') {
-      $('title').textContent = 'Uygulamalar';
+    if (TITLES[name]) {
+      $('title').textContent = TITLES[name];
       $('btnBack').hidden = true;
     }
     // Önce sekme ekrana gelir; tazeleme geçiş bittikten sonra ve yalnızca gerekirse yapılır
     clearTimeout(pending);
-    if (refresh && (name === 'files' || appsStale)) pending = setTimeout(() => refreshNow(name), 200);
+    if (refresh && (name !== 'apps' || appsStale)) pending = setTimeout(() => refreshNow(name), 200);
   }
 
   // Android geri tuşu: pencere → açık sekmenin içi → Dosyalar sekmesi → uygulamadan çık
@@ -42,7 +43,7 @@
   };
 
   window.Theme.init();
-  $('btnRefresh').onclick = () => refreshNow(current);
+  $('btnRefresh').onclick = () => refreshNow(current, true);
   $('btnBack').onclick = () => views.files.goUp();
   $('nav').onclick = (e) => {
     const tab = e.target.closest('button');
@@ -54,6 +55,10 @@
       show('files', false);
       views.files.openBackups();
     }
+  });
+  views.stats.init({
+    open: (view) => { show('files', false); views.files.open(view); },
+    openApp: (pkg) => { show('apps', false); views.apps.open(pkg); }
   });
   views.files.init();
   const start = store.get('cy.view') === 'apps' ? 'apps' : 'files';

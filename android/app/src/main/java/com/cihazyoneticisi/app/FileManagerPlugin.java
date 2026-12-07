@@ -55,6 +55,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -93,6 +94,20 @@ public class FileManagerPlugin extends Plugin {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService reader = Executors.newFixedThreadPool(3);
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
+    private final ExecutorService scanner = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean scanning = new AtomicBoolean(false);
+    private static final String[] KINDS = { "image", "video", "audio", "document", "archive", "apk", "other" };
+    private static final int TOP_PER_KIND = 100;
+
+    private static final class Entry {
+        final File file;
+        final long size;
+
+        Entry(File file, long size) {
+            this.file = file;
+            this.size = size;
+        }
+    }
     // Küçük resimlerde en son istenen (ekranda görünen) önce hazırlanır
     private final ExecutorService thumbs = new ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS,
         new LinkedBlockingDeque<Runnable>() {
@@ -126,6 +141,7 @@ public class FileManagerPlugin extends Plugin {
         worker.shutdown();
         reader.shutdown();
         thumbs.shutdown();
+        scanner.shutdown();
     }
 
     // ---------------------------------------------------------------- İzin
@@ -530,6 +546,87 @@ public class FileManagerPlugin extends Plugin {
             return bitmap;
         }
         return null;
+    }
+
+    // ---------------------------------------------------------------- İstatistik
+
+    /** Tüm depolamayı gezer: tür başına toplam boyut ve her türün en büyük dosyaları. */
+    @PluginMethod
+    public void scanStorage(PluginCall call) {
+        if (!scanning.compareAndSet(false, true)) {
+            call.reject("Tarama sürüyor");
+            return;
+        }
+        run(scanner, call, () -> {
+            try {
+                long[] bytes = new long[KINDS.length];
+                long[] counts = new long[KINDS.length];
+                List<PriorityQueue<Entry>> heaps = new ArrayList<>();
+                for (int i = 0; i < KINDS.length; i++) {
+                    heaps.add(new PriorityQueue<>(TOP_PER_KIND + 1, (a, b) -> Long.compare(a.size, b.size)));
+                }
+                long trashBytes = 0;
+                long total = 0;
+                long free = 0;
+                ArrayDeque<File> stack = new ArrayDeque<>();
+                for (File root : roots()) {
+                    StatFs stat = new StatFs(root.getAbsolutePath());
+                    total += stat.getTotalBytes();
+                    free += stat.getAvailableBytes();
+                    stack.push(root);
+                }
+                while (!stack.isEmpty()) {
+                    File[] children = stack.pop().listFiles();
+                    if (children == null) continue;
+                    for (File child : children) {
+                        if (child.isDirectory()) {
+                            if (child.getName().equals(TRASH)) {
+                                long[] t = new long[3];
+                                FileOps.measure(child, t);
+                                trashBytes += t[0];
+                            } else if (child.getAbsolutePath().length() < 600) {
+                                stack.push(child); // çok uzun yol: olası döngü, atlanır
+                            }
+                            continue;
+                        }
+                        long size = child.length();
+                        int index = Arrays.asList(KINDS).indexOf(kind(child));
+                        if (index < 0) index = KINDS.length - 1;
+                        bytes[index] += size;
+                        counts[index]++;
+                        PriorityQueue<Entry> heap = heaps.get(index);
+                        if (heap.size() < TOP_PER_KIND) {
+                            heap.add(new Entry(child, size));
+                        } else if (size > heap.peek().size) {
+                            heap.poll();
+                            heap.add(new Entry(child, size));
+                        }
+                    }
+                }
+                JSObject kinds = new JSObject();
+                JSObject top = new JSObject();
+                for (int i = 0; i < KINDS.length; i++) {
+                    JSObject summary = new JSObject();
+                    summary.put("bytes", bytes[i]);
+                    summary.put("count", counts[i]);
+                    kinds.put(KINDS[i], summary);
+                    List<Entry> entries = new ArrayList<>(heaps.get(i));
+                    Collections.sort(entries, (a, b) -> Long.compare(b.size, a.size));
+                    JSArray array = new JSArray();
+                    for (Entry entry : entries) array.put(item(entry.file));
+                    top.put(KINDS[i], array);
+                }
+                JSObject result = new JSObject();
+                result.put("kinds", kinds);
+                result.put("top", top);
+                result.put("trash", trashBytes);
+                result.put("total", total);
+                result.put("free", free);
+                call.resolve(result);
+            } finally {
+                scanning.set(false);
+            }
+        });
     }
 
     // ---------------------------------------------------------------- Değiştirme

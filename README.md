@@ -14,6 +14,9 @@ Yedeklemeden sonra "Dosyalarda göster" ile yedek klasörüne geçilir.
 2. **Actions** sekmesinde işin bitmesini bekleyin.
 3. **Artifacts** bölümünden APK'yı indirin.
 
+## İstatistik
+Tür başına GB (resim, video, müzik…), boş alan, telefondaki en büyük dosyalar ve boyuta göre uygulamalar. Veri ve önbellek boyutları için "Kullanım erişimi" izni gerekir.
+
 ## Tema
 Üstteki 🎨 düğmesi: sistem/açık/koyu/siyah görünüm, arka plan tonu, vurgu rengi, yazı boyutu, köşeler, liste sıklığı.
 

@@ -2,6 +2,12 @@ package com.cihazyoneticisi.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AppOpsManager;
+import android.app.usage.StorageStats;
+import android.app.usage.StorageStatsManager;
+import android.os.Process;
+import android.os.UserHandle;
+import android.os.storage.StorageManager;
 import android.app.DownloadManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -573,6 +579,63 @@ public class AppManagerPlugin extends Plugin {
             chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
 
             getActivity().runOnUiThread(() -> start(call, chooser));
+        });
+    }
+
+    // ---------------------------------------------------------------- Gerçek boyutlar
+
+    @SuppressWarnings("deprecation")
+    private boolean hasUsageAccess() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        AppOpsManager ops = (AppOpsManager) getContext().getSystemService(Context.APP_OPS_SERVICE);
+        int mode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            ? ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), getContext().getPackageName())
+            : ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), getContext().getPackageName());
+        return mode == AppOpsManager.MODE_ALLOWED;
+    }
+
+    @PluginMethod
+    public void usageAccess(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("granted", hasUsageAccess());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void requestUsageAccess(PluginCall call) {
+        start(call, new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS,
+            Uri.parse("package:" + getContext().getPackageName())));
+    }
+
+    /** Uygulama, veri ve önbellek boyutları (Kullanım erişimi izni gerekir). */
+    @PluginMethod
+    public void getSizes(PluginCall call) {
+        if (!hasUsageAccess()) {
+            call.reject("Kullanım erişimi verilmemiş", "NO_ACCESS");
+            return;
+        }
+        background(call, () -> {
+            StorageStatsManager manager =
+                (StorageStatsManager) getContext().getSystemService(Context.STORAGE_STATS_SERVICE);
+            UserHandle user = Process.myUserHandle();
+            JSObject sizes = new JSObject();
+            for (PackageInfo info : pm().getInstalledPackages(0)) {
+                try {
+                    StorageStats stats = manager.queryStatsForPackage(StorageManager.UUID_DEFAULT, info.packageName, user);
+                    long cache = stats.getCacheBytes();
+                    JSObject entry = new JSObject();
+                    entry.put("app", stats.getAppBytes());
+                    entry.put("data", Math.max(0L, stats.getDataBytes() - cache));
+                    entry.put("cache", cache);
+                    entry.put("total", stats.getAppBytes() + stats.getDataBytes());
+                    sizes.put(info.packageName, entry);
+                } catch (Exception ignored) {
+                    // Bu uygulamanın boyutu okunamadı; APK boyutu gösterilir
+                }
+            }
+            JSObject result = new JSObject();
+            result.put("sizes", sizes);
+            call.resolve(result);
         });
     }
 
