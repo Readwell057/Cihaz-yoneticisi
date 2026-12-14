@@ -21,8 +21,9 @@ window.FilesView = (() => {
 
   const state = {
     roots: [], downloads: '',
-    view: null,            // {type:'folder', path} | {type:'category', kind, title} | {type:'trash'}
+    view: null,            // {type:'folder', path} | {type:'category', kind, title} | {type:'recent'} | {type:'trash'}
     items: [], results: null, truncated: false,
+    recentFilter: 'all', recentFolders: null,
     selected: new Set(),
     clipboard: null,       // {paths, move}
     sort: store.get('dy.sort', 'name-asc'),
@@ -47,13 +48,16 @@ window.FilesView = (() => {
   function cacheGet(view) {
     const key = cacheKey(view);
     if (listCache.has(key)) return listCache.get(key);
+    if (view.type === 'recent') return store.get('cy.list.recent', null);
     return view.type === 'category' ? store.get('cy.list.' + view.kind, null) : null;
   }
 
   function cachePut(view, result) {
     listCache.set(cacheKey(view), result);
     // Kategoriler uygulama kapanıp açılınca da anında görünsün
-    if (view.type === 'category') {
+    if (view.type === 'recent') {
+      store.set('cy.list.recent', { items: result.items.slice(0, 300), truncated: false });
+    } else if (view.type === 'category') {
       store.set('cy.list.' + view.kind, { items: result.items.slice(0, 1000), truncated: result.truncated || result.items.length > 1000 });
     }
   }
@@ -61,6 +65,8 @@ window.FilesView = (() => {
   function cacheClear() {
     listCache.clear();
     CATEGORIES.forEach(([kind]) => store.set('cy.list.' + kind, null));
+    store.set('cy.list.recent', null);
+    state.recentFolders = null;
   }
 
   const thumbKey = (item) => `${item.path}|${item.modified}|${item.size}`;
@@ -74,6 +80,10 @@ window.FilesView = (() => {
   }
 
   async function prefetch() {
+    try {
+      cachePut({ type: 'recent' }, await fm.recent());
+      renderHome();
+    } catch { return; }
     for (const kind of ['image', 'video']) {
       try { cachePut({ type: 'category', kind }, await fm.category({ type: kind })); } catch { return; }
     }
@@ -145,6 +155,40 @@ window.FilesView = (() => {
     return node;
   }
 
+  const relTime = (ms) => {
+    const diff = Date.now() - ms;
+    if (diff < 60000) return 'az önce';
+    if (diff < 3600000) return Math.floor(diff / 60000) + ' dk önce';
+    if (diff < 86400000) return Math.floor(diff / 3600000) + ' sa önce';
+    if (diff < 172800000) return 'Dün';
+    if (diff < 30 * 86400000) return Math.floor(diff / 86400000) + ' gün önce';
+    return formatDate(ms);
+  };
+
+  function recentPreview(item) {
+    const icon = el('span', { className: 'badge-icon k-' + item.kind }, window.Icons.get(item.kind));
+    const key = thumbKey(item);
+    const ready = thumbCache.get(key);
+    if (['image', 'video', 'apk'].includes(item.kind)) {
+      if (ready) showThumb(icon, ready, key);
+      else {
+        fm.thumbnail({ path: item.path }).then((r) => {
+          if (r && r.thumb) { thumbCache.set(key, r.thumb); saveThumbs(); showThumb(icon, r.thumb, key); }
+        }).catch(() => {});
+      }
+    }
+    return el('button', { type: 'button', className: 'place link', onclick: () => openItem(item) }, icon,
+      el('span', { className: 'text' }, el('b', { textContent: item.name }),
+        el('small', { textContent: (item.dir ? '' : formatSize(item.size) + ' · ') + relTime(item.modified) })),
+      window.Icons.get('chevron'));
+  }
+
+  function openItem(item) {
+    if (item.dir) go({ type: 'folder', path: item.path });
+    else if (TEXT_EXT.test(item.name)) openEditor(item);
+    else openExternal(item.path);
+  }
+
   const group = (...children) => el('div', { className: 'group' }, ...children);
 
   function renderHome() {
@@ -159,6 +203,11 @@ window.FilesView = (() => {
       tile.classList.toggle('active', isCurrent(view));
       return tile;
     })));
+
+    const latest = (cacheGet({ type: 'recent' }) || { items: [] }).items.slice(0, 4);
+    nodes.push(el('h2', { textContent: 'Son dosyalar' }), group(
+      ...latest.map(recentPreview),
+      place('Tümünü gör', 'Yeni eklenen ve değişen öğeler', { type: 'recent', title: 'Son dosyalar' }, 'clock', 'other')));
 
     if (state.downloads) {
       nodes.push(el('h2', { textContent: 'Hızlı erişim' }), group(
@@ -185,6 +234,7 @@ window.FilesView = (() => {
   /* ---------- Gezinme ---------- */
 
   async function go(view) {
+    if (view.type === 'recent') state.recentFilter = 'all';
     state.view = view;
     state.selected.clear();
     state.results = null;
@@ -246,6 +296,7 @@ window.FilesView = (() => {
       let result;
       if (view.type === 'folder') result = await fm.list({ path: view.path });
       else if (view.type === 'category') result = await fm.category({ type: view.kind });
+      else if (view.type === 'recent') { result = await fm.recent(); state.recentFolders = null; }
       else result = await fm.listTrash();
       if (token !== loadToken) return;
       const unchanged = cached && !searching() && JSON.stringify(cached.items) === JSON.stringify(result.items);
@@ -300,16 +351,21 @@ window.FilesView = (() => {
   function visibleItems() {
     if (!state.view) return [];
     // Kategorilerde isim sıralaması seçiliyken en yeni dosyalar üstte gösterilir
-    const sort = state.view.type === 'category' && state.sort === 'name-asc' ? 'modified-desc' : state.sort;
+    const isRecent = state.view.type === 'recent';
+    const sort = (state.view.type === 'category' || isRecent) && state.sort === 'name-asc' ? 'modified-desc' : state.sort;
     const [key, direction] = sort.split('-');
     const sign = direction === 'asc' ? 1 : -1;
     let items = state.results || state.items;
+    if (isRecent) {
+      if (state.recentFilter === 'folder') items = state.recentFolders || [];
+      else if (state.recentFilter !== 'all') items = items.filter((i) => i.kind === state.recentFilter);
+    }
     if (state.view.type === 'folder' && !state.results && !state.hidden) items = items.filter((i) => !i.name.startsWith('.'));
     if (state.view.type !== 'folder') {
       const q = $('search').value.trim().toLocaleLowerCase('tr');
       if (q) items = items.filter((i) => i.name.toLocaleLowerCase('tr').includes(q));
     }
-    return [...items].sort((a, b) => (b.dir - a.dir)
+    return [...items].sort((a, b) => (isRecent ? 0 : b.dir - a.dir)
       || (key === 'name' ? collator.compare(a.name, b.name) : a[key] - b[key]) * sign
       || collator.compare(a.name, b.name));
   }
@@ -356,7 +412,7 @@ window.FilesView = (() => {
       ? (item.children < 0 ? 'Erişilemiyor' : `${item.children} öğe`)
       : formatSize(item.size);
     detail += ' · ' + formatDate(item.modified);
-    const where = item.origin || (state.results || state.view.type === 'category' ? item.path : '');
+    const where = item.origin || (state.results || state.view.type === 'category' || state.view.type === 'recent' ? item.path : '');
     const row = el('li', { className: 'row' + (selected ? ' selected' : ''), tabIndex: 0 }, icon,
       el('div', { className: 'info' },
         el('b', { textContent: item.name }),
@@ -371,7 +427,7 @@ window.FilesView = (() => {
     const crumbs = $('crumbs');
     if (!view) { crumbs.replaceChildren(); return; }
     if (view.type !== 'folder') {
-      crumbs.replaceChildren(button(view.type === 'trash' ? 'Çöp kutusu' : view.title, () => {}, ''));
+      crumbs.replaceChildren(button(view.type === 'trash' ? 'Çöp kutusu' : view.type === 'recent' ? 'Son dosyalar' : view.title, () => {}, ''));
       return;
     }
     const root = rootFor(view.path);
@@ -392,7 +448,7 @@ window.FilesView = (() => {
     const root = view && view.type === 'folder' ? rootFor(view.path) : null;
     $('title').textContent = !view ? 'Dosyalar'
       : view.type === 'folder' ? (root && root.path === view.path ? root.name : baseName(view.path))
-        : view.type === 'trash' ? 'Çöp kutusu' : view.title;
+        : view.type === 'trash' ? 'Çöp kutusu' : view.type === 'recent' ? 'Son dosyalar' : view.title;
     $('btnBack').hidden = !view;
   }
 
@@ -411,7 +467,9 @@ window.FilesView = (() => {
     $('tools').hidden = !view;
     $('btnNew').hidden = !isFolder;
     $('btnHidden').hidden = !isFolder;
-    $('sort').options[0].textContent = view && view.type === 'category' ? 'Varsayılan (en yeni)' : 'İsim (A-Z)';
+    const isRecent = !!view && view.type === 'recent';
+    $('sort').options[0].textContent = view && (view.type === 'category' || isRecent) ? 'Varsayılan (en yeni)' : 'İsim (A-Z)';
+    renderChips(isRecent);
     $('btnHidden').setAttribute('aria-pressed', String(state.hidden));
     $('btnView').replaceChildren(window.Icons.get(state.grid ? 'list' : 'grid'), state.grid ? 'Liste' : 'Izgara');
     $('search').placeholder = isFolder ? 'Bu klasörde ve altında ara' : 'Listede ara';
@@ -431,6 +489,34 @@ window.FilesView = (() => {
     if (shown >= items.length) return;
     list.append(...items.slice(shown, shown + PAGE).map(renderRow));
     shown += PAGE;
+  }
+
+  const RECENT_FILTERS = [['all', 'Tümü'], ['image', 'Resimler'], ['video', 'Videolar'], ['audio', 'Müzik'],
+    ['document', 'Belgeler'], ['archive', 'Arşivler'], ['apk', 'APK'], ['folder', 'Klasörler']];
+
+  function renderChips(on) {
+    const box = $('chips');
+    box.hidden = !on;
+    if (!on) return;
+    box.replaceChildren(...RECENT_FILTERS.map(([key, title]) => {
+      const b = button(title, () => setRecentFilter(key), 'btn small');
+      b.setAttribute('aria-pressed', String(state.recentFilter === key));
+      return b;
+    }));
+  }
+
+  async function setRecentFilter(key) {
+    state.recentFilter = key;
+    shown = PAGE;
+    $('list').scrollTop = 0;
+    render();
+    if (key === 'folder' && !state.recentFolders) {
+      setStatus('Klasörler taranıyor…');
+      try {
+        const result = await fm.recentFolders();
+        if (state.view && state.view.type === 'recent') { state.recentFolders = result.items; render(); }
+      } catch (e) { toast(errorText(e)); }
+    }
   }
 
   function renderBars() {
@@ -463,6 +549,13 @@ window.FilesView = (() => {
         render();
         toast('Hedef klasöre gidip "Buraya yapıştır"a dokunun');
       };
+      if (one && view.type !== 'folder') {
+        nodes.push(button('Klasörde göster', () => {
+          const parent = one.path.slice(0, one.path.lastIndexOf('/'));
+          state.selected.clear();
+          go({ type: 'folder', path: parent });
+        }));
+      }
       nodes.push(button('Kopyala', () => clip(false)), button('Taşı', () => clip(true)),
         button('Sil', async () => {
           if (await confirmBox(`${count} öğe çöp kutusuna taşınsın mı?`, 'Çöpe taşı', 'danger')) {

@@ -17,6 +17,9 @@ Yedeklemeden sonra "Dosyalarda göster" ile yedek klasörüne geçilir.
 ## İstatistik
 Tür başına GB (resim, video, müzik…), boş alan, telefondaki en büyük dosyalar ve boyuta göre uygulamalar. Veri ve önbellek boyutları için "Kullanım erişimi" izni gerekir.
 
+## Son dosyalar
+Dosyalar ana ekranında son 4 öğe ve "Tümünü gör" bağlantısı bulunur. Liste, telefona en son eklenen veya değişen dosyaları (kaydedilen, indirilen, aktarılan) gösterir; Resimler, Videolar, Müzik, Belgeler, Arşivler, APK ve Klasörler olarak süzülebilir. Bir öğeyi seçip "Klasörde göster" ile bulunduğu klasöre gidilir.
+
 ## Tema
 Üstteki 🎨 düğmesi: sistem/açık/koyu/siyah görünüm, arka plan tonu, vurgu rengi, yazı boyutu, köşeler, liste sıklığı.
 

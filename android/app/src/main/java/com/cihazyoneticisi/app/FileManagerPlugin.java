@@ -629,6 +629,82 @@ public class FileManagerPlugin extends Plugin {
         });
     }
 
+    // ---------------------------------------------------------------- Son dosyalar
+
+    private static final int MAX_RECENT = 300;
+
+    /** Telefona en son eklenen veya değişen dosyalar (kaydedilen, indirilen, aktarılan). */
+    @PluginMethod
+    public void recent(PluginCall call) {
+        run(reader, call, () -> {
+            List<JSObject> found = new ArrayList<>();
+            String[] columns = {
+                MediaStore.MediaColumns.DATA,
+                MediaStore.MediaColumns.DATE_ADDED,
+                MediaStore.MediaColumns.DATE_MODIFIED
+            };
+            try (Cursor cursor = getContext().getContentResolver().query(
+                    MediaStore.Files.getContentUri("external"), columns,
+                    MediaStore.MediaColumns.DATA + " IS NOT NULL", null,
+                    MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
+                int scanned = 0;
+                while (cursor != null && cursor.moveToNext() && scanned++ < 6000 && found.size() < MAX_RECENT) {
+                    String path = cursor.getString(0);
+                    if (path == null || path.contains("/.") || path.contains("/Android/")) continue;
+                    File file = new File(path);
+                    if (!file.isFile()) continue;
+                    JSObject object = item(file);
+                    long stamp = Math.max(cursor.getLong(1), cursor.getLong(2)) * 1000L;
+                    object.put("modified", Math.max(stamp, file.lastModified()));
+                    found.add(object);
+                }
+            } catch (RuntimeException ignored) {
+                // dizin okunamazsa klasör taramasına geçilir
+            }
+            if (found.isEmpty()) {
+                for (Entry entry : newest(false, MAX_RECENT)) found.add(item(entry.file));
+            }
+            Collections.sort(found, (a, b) -> Long.compare(b.optLong("modified"), a.optLong("modified")));
+            JSArray items = new JSArray();
+            for (JSObject object : found) items.put(object);
+            resolveItems(call, items, false);
+        });
+    }
+
+    /** En son değişen klasörler. */
+    @PluginMethod
+    public void recentFolders(PluginCall call) {
+        run(scanner, call, () -> {
+            JSArray items = new JSArray();
+            for (Entry entry : newest(true, 60)) items.put(item(entry.file));
+            resolveItems(call, items, false);
+        });
+    }
+
+    /** Depolamayı gezip en yeni dosyaları ya da klasörleri bulur; Entry.size burada değişme zamanıdır. */
+    private List<Entry> newest(boolean folders, int limit) {
+        PriorityQueue<Entry> heap = new PriorityQueue<>((a, b) -> Long.compare(a.size, b.size));
+        ArrayDeque<File> queue = new ArrayDeque<>(roots());
+        int visited = 0;
+        while (!queue.isEmpty() && visited++ < 200000) {
+            File[] children = queue.poll().listFiles();
+            if (children == null) continue;
+            for (File child : children) {
+                String name = child.getName();
+                if (name.startsWith(".") || name.equals("Android")) continue;
+                boolean dir = child.isDirectory();
+                if (dir && child.getAbsolutePath().length() < 600) queue.add(child);
+                if (dir != folders) continue;
+                Entry entry = new Entry(child, child.lastModified());
+                if (heap.size() < limit) heap.add(entry);
+                else if (entry.size > heap.peek().size) { heap.poll(); heap.add(entry); }
+            }
+        }
+        List<Entry> result = new ArrayList<>(heap);
+        Collections.sort(result, (a, b) -> Long.compare(b.size, a.size));
+        return result;
+    }
+
     // ---------------------------------------------------------------- Değiştirme
 
     /** Galeri ve diğer uygulamalar değişikliği görsün. */
