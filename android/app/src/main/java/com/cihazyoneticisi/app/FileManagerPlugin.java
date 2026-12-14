@@ -631,7 +631,7 @@ public class FileManagerPlugin extends Plugin {
 
     // ---------------------------------------------------------------- Son dosyalar
 
-    private static final int MAX_RECENT = 300;
+    private static final int MAX_RECENT = 1000;
 
     /** Telefona en son eklenen veya değişen dosyalar (kaydedilen, indirilen, aktarılan). */
     @PluginMethod
@@ -648,7 +648,7 @@ public class FileManagerPlugin extends Plugin {
                     MediaStore.MediaColumns.DATA + " IS NOT NULL", null,
                     MediaStore.MediaColumns.DATE_ADDED + " DESC")) {
                 int scanned = 0;
-                while (cursor != null && cursor.moveToNext() && scanned++ < 6000 && found.size() < MAX_RECENT) {
+                while (cursor != null && cursor.moveToNext() && scanned++ < 20000 && found.size() < MAX_RECENT) {
                     String path = cursor.getString(0);
                     if (path == null || path.contains("/.") || path.contains("/Android/")) continue;
                     File file = new File(path);

@@ -56,7 +56,7 @@ window.FilesView = (() => {
     listCache.set(cacheKey(view), result);
     // Kategoriler uygulama kapanıp açılınca da anında görünsün
     if (view.type === 'recent') {
-      store.set('cy.list.recent', { items: result.items.slice(0, 300), truncated: false });
+      store.set('cy.list.recent', { items: result.items.slice(0, 1000), truncated: false });
     } else if (view.type === 'category') {
       store.set('cy.list.' + view.kind, { items: result.items.slice(0, 1000), truncated: result.truncated || result.items.length > 1000 });
     }
@@ -205,9 +205,10 @@ window.FilesView = (() => {
     })));
 
     const latest = (cacheGet({ type: 'recent' }) || { items: [] }).items.slice(0, 4);
-    nodes.push(el('h2', { textContent: 'Son dosyalar' }), group(
+    const recentView = { type: 'recent', title: 'Son dosyalar' };
+    nodes.push(el('h2', { className: 'more', onclick: () => go(recentView) }, 'Son dosyalar', el('span', { textContent: 'Tümünü gör' })), group(
       ...latest.map(recentPreview),
-      place('Tümünü gör', 'Yeni eklenen ve değişen öğeler', { type: 'recent', title: 'Son dosyalar' }, 'clock', 'other')));
+      place('Tümünü gör', 'Yeni eklenen ve değişen öğeler', recentView, 'clock', 'other')));
 
     if (state.downloads) {
       nodes.push(el('h2', { textContent: 'Hızlı erişim' }), group(

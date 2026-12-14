@@ -113,6 +113,10 @@ input[type="search"]:focus, select:focus-visible { border-color: var(--accent); 
 .link { display: flex; align-items: center; gap: 14px; width: 100%; padding: 11px 12px; }
 .link:active { transform: none; background: var(--surface-2); }
 .link .badge-icon { width: 36px; height: 36px; }
+.badge-icon { overflow: hidden; }
+.badge-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+h2.more { display: flex; justify-content: space-between; align-items: baseline; cursor: pointer; }
+h2.more span { font-size: .8em; font-weight: 500; color: var(--accent); }
 .link .text { flex: 1; min-width: 0; }
 .link b { display: block; font-weight: 500; overflow-wrap: anywhere; }
 .link small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
